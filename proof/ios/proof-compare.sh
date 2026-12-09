@@ -94,7 +94,7 @@ run_side() { # run_side <base|patch> <round>
   echo "== $side, round $i =="
   "$SIM_PROOF" --udid "$UDID" --scenario "$SCENARIO" --out "$dir" --dd "$dd" --source-root "$root" --no-gate --keep-booted \
     ${PASS_ARGS[@]+"${PASS_ARGS[@]}"} </dev/null >"$dir/run.log" 2>&1 || rc=$?
-  if [[ "$rc" != 0 || ! -s "$dir/verdict.json" ]]; then
+  if [[ ( "$rc" != 0 && "$rc" != 5 ) || ! -s "$dir/verdict.json" ]]; then   # 5 = NOT JUDGED (load): its row says so
     echo "factory proof failed for $side-$i (exit $rc); tail of $dir/run.log:" >&2; tail -15 "$dir/run.log" >&2
     FAILED=1; ROWS+=("$side	$i	ERROR	-	-	-	-	-	-"); return 0
   fi

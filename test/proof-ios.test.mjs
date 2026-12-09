@@ -336,7 +336,7 @@ test('proof: past its time limit everything it started is stopped and it exits 1
     const stub = (name, body) => { writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`); chmodSync(join(bin, name), 0o755); };
     // the sim starts shut down; the install hangs, as a stuck simctl does
     stub('xcrun', `echo "$*" >> '${join(t.dir, 'xcrun.log')}'
-case "$*" in "simctl list devices"*) echo "    Phone (ABC) (Shutdown)" ;; "simctl install"*) echo $$ > '${join(t.dir, 'hung.pid')}'; sleep 600 ;; esac`);
+case "$*" in "simctl list devices"*) echo "    Phone (ABC) (Shutdown)" ;; "simctl install"*) echo $$ > '${join(t.dir, 'hung.pid')}'; sleep 120 ;; esac`);
     stub('ffmpeg', 'exit 0');
     stub('ffprobe', 'exit 0');
     const dd = join(t.dir, 'dd');
@@ -395,6 +395,46 @@ case "$*" in "simctl list devices"*) echo "    Phone (ABC) (\${SIM_STATE:-Shutdo
     // the load never comes down: the settle gives up after [slot] boot_settle_s and says so
     r = proof({ LOAD: '60.5' });
     assert.match(r.stdout, /^settle: timed out: load still 60\.5 [12]s after the cold boot \(over \[slot\] max_load 16; \[slot\] boot_settle_s = 1\); recording anyway, so the clip may be marked load-unreliable$/m);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test('proof: the load as recording starts is printed; over [slot] max_load the clip is recorded but NOT JUDGED (load), exit 5, also with --no-gate', () => {
+  const t = project();
+  try {
+    const bin = join(t.dir, 'bin');
+    mkdirSync(bin);
+    const stub = (name, body) => { writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`); chmodSync(join(bin, name), 0o755); };
+    // a real 3 s clip stands in for the simulator's recording; the stand-in recorder ends by itself (a background job ignores SIGINT)
+    const clip = join(t.dir, 'clip.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=240x520:r=30:d=3', '-pix_fmt', 'yuv420p', clip]);
+    stub('xcrun', `echo "$*" >> '${join(t.dir, 'xcrun.log')}'
+case "$*" in "simctl list devices"*) echo "    Phone (ABC) (Booted)" ;; *recordVideo*) cp '${clip}' "\${@: -1}"; exec sleep 3 ;; esac`);
+    stub('ps', 'exit 0');
+    stub('sysctl', 'case "$2" in vm.loadavg) echo "{ ${LOAD:-1.00} 1.00 1.00 }" ;; hw.ncpu) echo 8 ;; *) exit 1 ;; esac');
+    writeFileSync(join(t.dir, 'tools', 'budgets.json'), '[]\n');
+    const dd = join(t.dir, 'dd');
+    mkdirSync(join(dd, 'Build', 'Example.app'), { recursive: true });
+    writeFileSync(join(dd, 'Build', 'Example.app', 'Example'), 'bin');
+    const proof = (out, env) => t.run('proof', ['scrub', '--udid', 'ABC', '--dd', dd, '--out', join(t.dir, out), '--seconds', '1', '--source-root', 'none', '--no-slot', '--no-gate'], { PATH: `${bin}:${process.env.PATH}`, ...env });
+    const quiet = proof('quiet', {});
+    assert.match(quiet.stdout, /^record: 1-minute load 1\.00 as recording starts \(max_load 16\)$/m, quiet.stdout + quiet.stderr);
+    assert.ok(existsSync(join(t.dir, 'quiet', 'verdict.json')), quiet.stdout + quiet.stderr);
+    const judged = JSON.parse(readFileSync(join(t.dir, 'quiet', 'verdict.json'), 'utf8'));
+    assert.match(judged.verdict, /^(PASS|FAIL)$/);
+    assert.notEqual(quiet.status, 5);
+
+    const loaded = proof('loaded', { LOAD: '60.5' });
+    assert.equal(loaded.status, 5, loaded.stdout + loaded.stderr);
+    assert.match(loaded.stdout, /^record: 1-minute load 60\.5 as recording starts \(max_load 16\)$/m);
+    assert.match(loaded.stdout, /^VERDICT: NOT JUDGED \(load\)$/m);
+    assert.match(loaded.stderr, /NOT JUDGED \(load\): the 1-minute load 60\.5 was over \[slot\] max_load 16 when recording started/);
+    const v = JSON.parse(readFileSync(join(t.dir, 'loaded', 'verdict.json'), 'utf8'));
+    assert.equal(v.verdict, 'NOT JUDGED (load)');
+    assert.match(v.judged_but_over_load, /^(PASS|FAIL)$/, 'the measured result is kept aside');
+    assert.equal(v.load.start, 60.5);
+    assert.ok(existsSync(join(t.dir, 'loaded', 'scrub.mp4')), 'the clip is kept as evidence');
   } finally {
     t.cleanup();
   }

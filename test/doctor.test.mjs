@@ -32,7 +32,8 @@ ${typeof toml === 'function' ? toml(p) : toml}`,
 esac`);
   stub(t, 'defaults', 'echo "${AUTOUPDATE:-0}"');
   stub(t, 'plutil', 'echo "${CORESIM_VER:-1174.9}"');
-  stub(t, 'caffeinate', `echo "$*" >> '${t.p('caffeinate.log')}'; while :; do sleep 1; done`);
+  // a stand-in that ends by itself: when its scratch dir is gone, or after a short maximum life, so a crashed run leaves none behind
+  stub(t, 'caffeinate', `echo "$*" >> '${t.p('caffeinate.log')}'; n=0; while [ -d '${t.root}' ] && [ "$n" -lt 60 ]; do sleep 1; n=$((n + 1)); done`);
   const server = serve ? await startServer(t.root, port) : { kill() {} };
   const run = (env = {}) => factory(['doctor'], { env: { ...t.env, ...env }, cwd: t.main });
   const pidFile = t.p('state', 'caffeinate.pid');

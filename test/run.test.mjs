@@ -75,7 +75,7 @@ ${slot}
   const booted = () => (existsSync(p('r', 'booted')) ? readFileSync(p('r', 'booted'), 'utf8').split('\n').filter(Boolean) : []);
   const shutdowns = () => (existsSync(p('r', 'shutdowns')) ? readFileSync(p('r', 'shutdowns'), 'utf8').split('\n').filter(Boolean) : []);
   // a job that boots the simulators, then holds until <dir>/go-<name> exists
-  const bootAndHold = (name, ...u) => ['sh', '-c', `printf '%s\\n' ${u.join(' ')} >> '${p('r', 'booted')}'; while [ ! -f '${p(`go-${name}`)}' ]; do sleep 0.05; done`];
+  const bootAndHold = (name, ...u) => ['sh', '-c', `printf '%s\\n' ${u.join(' ')} >> '${p('r', 'booted')}'; n=0; while [ ! -f '${p(`go-${name}`)}' ] && [ "$n" -lt 1200 ]; do sleep 0.05; n=$((n + 1)); done`];
   // a background `factory run`; its stderr is collected in .err
   const start = (args, more = {}) => {
     const c = spawn(join(KIT, 'bin', 'factory'), ['run', ...args], { cwd: dir, env: { ...process.env, ...env, ...more }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -95,7 +95,7 @@ ${slot}
     }
   };
   // a job that holds until the file <dir>/go-<name> exists, then exits 0
-  const hold = (name) => ['sh', '-c', `while [ ! -f '${p(`go-${name}`)}' ]; do sleep 0.05; done`];
+  const hold = (name) => ['sh', '-c', `n=0; while [ ! -f '${p(`go-${name}`)}' ] && [ "$n" -lt 1200 ]; do sleep 0.05; n=$((n + 1)); done`];
   const release = (name) => writeFileSync(p(`go-${name}`), '');
   const cleanup = async () => {
     for (const c of kids) if (c.exitCode === null && c.signalCode === null) c.kill('SIGTERM');
@@ -105,7 +105,7 @@ ${slot}
   return { dir, p, env, set, run, start, leases, hold, release, cleanup, boot, booted, shutdowns, bootAndHold };
 }
 
-const sleeper = (args = [], opts = {}) => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)', ...args], { stdio: 'ignore', ...opts });
+const sleeper = (args = [], opts = {}) => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', ...args], { stdio: 'ignore', ...opts });
 
 test('run: a job takes its weight out of the capacity; past it the next one queues inside, weight 0 never does', async () => {
   const t = project('capacity = 4');
@@ -114,12 +114,14 @@ test('run: a job takes its weight out of the capacity; past it the next one queu
     assert.ok(await waitFor(() => t.leases().leases.length === 1), a.err);
     const b = t.start(['--job', 'test', '--owner', 'agent-b', '--', ...t.hold('b')]);
     assert.ok(await waitFor(() => t.leases().leases.length === 2), b.err);
+    // the process group is recorded just after the command starts
+    assert.ok(await waitFor(() => t.leases().leases.every((l) => l.pgid != null)), 'both leases get their process group');
     const [la, lb] = t.leases().leases;
     assert.deepEqual([la.job, la.weight, la.owner, la.dd, la.sim], ['build', 2, 'agent-a', 'dd-a', 'SIM-A']);
     assert.deepEqual([lb.job, lb.weight, lb.owner], ['test', 2, 'agent-b']);
     assert.equal(la.pid, a.pid);
     assert.ok(Number.isInteger(la.pgid) && la.pgid !== la.pid, 'the command runs in a process group of its own');
-    assert.match(la.cmd, /^sh -c 'while/);
+    assert.match(la.cmd, /^sh -c 'n=0; while/);
     assert.ok(Date.parse(la.started) <= Date.now());
     // full: a proof (weight 1) queues, and says why
     const c = t.start(['--job', 'proof', '--owner', 'agent-c', '--', 'echo', 'proof ran']);
