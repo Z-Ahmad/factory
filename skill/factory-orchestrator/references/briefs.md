@@ -71,7 +71,7 @@ Proof tier: {tier}. Prove line (verbatim from the item): {prove_line}
 Run (the matrix is the one the project's `factory.toml` maps {tier} to):
   factory proof --cells {matrix} --scenario {scenario} --out {shots_dir}/{id}-{label} [--build --dd {dd}] [{flags}]
   and/or factory proof {scenario} --out {shots_dir}/{id}-{label} --udid {udid} [{flags}]
-Which matrix: the rules file's table. A FAIL (exit 4) is a result, not an error: report it, don't rerun until it passes.
+Which matrix: the rules file's table. A FAIL (exit 4) is a result, not an error: report it, don't rerun until it passes. NOT JUDGED (load) (exit 5) is not a result: report the load from the cell's `record:` line, wait for it to drop, and run those cells again once with `--rerun-failed <out>`.
 Run every build or proof as factory run --job <build|proof> --dd {dd} --sim {udid} -- <cmd> (it queues while too much else runs; report its lines).
 A hold FAIL with a high load in verdict.json: factory proof-compare --scenario {scenario} --base {base_ref} --udid {udid}
   --out {shots_dir}/{id}-compare, and report its COMPARE line. iPad and landscape items: add --orientation landscape, or use

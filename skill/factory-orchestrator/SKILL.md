@@ -112,9 +112,11 @@ Templates with slots: **references/briefs.md**. Fill every slot; a missing slot 
 **Only tier M and V items get a shooter** (tier L: tests plus the gate; the human checks on a device). The tier picks
 the matrix (the rules file's table). The shooter runs `factory proof <scenario> --out <dir> --udid <sim>` or
 `factory proof --cells <matrix> --scenario <s> --out <dir>` (or the project wrappers the rules file names).
-Exit **0** PASS, **4** FAIL, **1** a tooling error.
+Exit **0** PASS, **4** FAIL, **5** NOT JUDGED (load), **1** a tooling error.
 - **A FAIL verdict blocks the item.** Round limits never override it, and "good, with a known flicker" doesn't ship.
 - A tooling error is not a pass: fix the tool or the scenario, or block the item.
+- **NOT JUDGED (load) is neither a pass nor a fail.** The clip was recorded with the Mac over `[slot] max_load`, so a hold in it may be the load's. Find what is loading the Mac (`uptime`, booted simulators, other builds), then run those cells again with `--rerun-failed <out>`. Never send an implementer after a hold from a not-judged clip, and never ship on one.
+- **Before chasing a hold, read the cell's `record:` line and `load` in `verdict.json`.** A failure that appears only on freshly booted simulators, or that passes when the cell is run alone, is the machine until shown otherwise.
 - Re-judge a clip with no simulator: `factory proof-verdict <clip.mp4>`. A hold FAIL at a high load → `proof-compare`.
 
 ## 6. Review
