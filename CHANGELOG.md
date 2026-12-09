@@ -2,6 +2,22 @@
 
 Releases are git tags (`vX.Y.Z`); a project pins one with `[kit] ref` in its `factory.toml`. Releases before v0.12.0 are described in their tag messages and commits.
 
+## v0.30.0 (unreleased)
+
+### A clip recorded over the load limit is never judged; the test suite leaves nothing running
+
+A matrix cell that booted its own simulator recorded while the Mac was still over `[slot] max_load`, got a hold failure the load had caused, and failed the whole matrix.
+Run again on its own, the same cell passed, after hours spent chasing the failure.
+The suite's own stand-in processes were also found alive weeks after the tests ran.
+
+- **`NOT JUDGED (load)`.** When the settle wait runs out, or the 1-minute load is over `max_load` as recording starts, `factory proof` writes `"verdict": "NOT JUDGED (load)"` (the measured result is kept as `judged_but_over_load`) and exits **5**. It is neither a PASS (0) nor a FAIL (4). `--no-gate` does not turn it into 0.
+- **Matrix.** Such a cell is queued once for the end of the run, waits for the load again, and records then; only if it is still over the limit does it stay not judged. `MATRIX:` then reads `NOT JUDGED` and the run exits 5; a FAIL or a tooling error in another cell still wins (4, 1). `matrix.md` says which cells need a re-run, and `--rerun-failed` runs them.
+- **Simulators ahead.** Every fresh cell's simulator is created and booted at the start of the run, as many as `[slot] capacity` allows (the log says how many), so they settle while earlier cells record. A booted simulator named like the cell's, of the same device type and runtime, is reused as found and not deleted.
+- **The load in the log.** Each cell's `run.log` has a `record:` line with the 1-minute load as recording starts.
+- **No result, and why.** A cell with no recording, frames or verdict is retried once; if it fails again `matrix.md` says `ERROR (record)`, `ERROR (extract)` or `ERROR (judge)`, with the log to read.
+- **Tests.** Scratch cleanup kills the stand-ins a test started, with their process groups, also after a failure or Ctrl-C. The fake `caffeinate` and the file waiters end by themselves. `npm test` runs the suite under a temp folder of its own and fails if any process still mentions it afterwards.
+- **Repinning.** No config key changed. Anything that reads the exit code of `factory proof` or `factory proof --cells` must expect 5; `factory proof-compare` shows such a run as a row with the verdict `NOT JUDGED (load)`.
+
 ## v0.29.3
 
 ### `factory run` no longer waits on memory pressure "warn"

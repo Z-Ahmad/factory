@@ -18,7 +18,8 @@
 #                      ("load": {"start", "end", "unreliable"}: true above [slot] max_load (default 2 x CPUs), where a hold or a flash
 #                      measured may be the load's); plus one `VERDICT:` line
 #   flags.png          only when something is flagged: each flagged event as a before / flagged / after frame triple
-# Exit 0 PASS, 4 FAIL (a FAIL verdict; 0 with --no-gate), 3 a stale app refused ([proof.ios] stale_app = "refuse"), 1 error.
+# Exit 0 PASS, 4 FAIL (a FAIL verdict; 0 with --no-gate), 5 NOT JUDGED (load) (below), 3 a stale app refused
+# ([proof.ios] stale_app = "refuse"), 1 error.
 # --no-gate: record and write the verdict, but exit 0 on a FAIL.
 # --verdict-skip S: skip S seconds blind instead of detecting the launch screen (0 = judge everything).
 # --verdict-arg ARG: pass ARG through to proof-verdict.mjs, one word per flag (explicit flags beat the scenario's budget).
@@ -46,6 +47,10 @@
 # max_load, at most [slot] boot_settle_s (default 120; a timeout is said and the clip may come out load-unreliable), and a
 # cold-booted simulator gets one unrecorded launch, so the counted clip is never the boot's own load or a first launch.
 # --orientation turns the simulator after that settle. verdict.json's "load" gets "settle": {"waited_s", "timed_out"}.
+# A clip recorded over [slot] max_load is never judged: when that settle ran out, or the 1-minute load as recording starts
+# is above max_load, the clip is still recorded and verdict.json says "verdict": "NOT JUDGED (load)" (the measured result
+# stays in "judged_but_over_load"), the run prints `NOT JUDGED (load)` and exits 5 (also with --no-gate). It is neither a
+# PASS nor a FAIL: run it again when the Mac is quiet. The load as recording starts is printed to the log (`record:`).
 # A simulator this run booted is shut down when it ends (on failure too), unless --keep-booted: an idle booted simulator
 # still loads the Mac. One that was already booted stays booted.
 # --no-turn-back: after an --orientation clip, leave the simulator turned (for one about to be deleted).
@@ -304,6 +309,12 @@ kill -0 "$REC_PID" 2>/dev/null || { echo "recorder died:" >&2; cat "$OUT/record.
 
 LAUNCH_AT=$SECONDS
 LOAD_START="$(fk_load1)"
+MAX_LOAD="$(fk_max_load)"
+echo "record: 1-minute load ${LOAD_START:-?} as recording starts (max_load ${MAX_LOAD:-unset})"
+# Over max_load a hold or a flash measured may be the load's: the clip is recorded but never judged.
+NOT_JUDGED=""
+if [[ "${SETTLE_TIMED_OUT:-}" == 1 ]]; then NOT_JUDGED="the settle wait ran out with the load still over max_load $MAX_LOAD"
+elif [[ -n "$LOAD_START" && -n "$MAX_LOAD" ]] && awk -v a="$LOAD_START" -v m="$MAX_LOAD" 'BEGIN { exit !(a > m) }'; then NOT_JUDGED="the 1-minute load $LOAD_START was over [slot] max_load $MAX_LOAD when recording started"; fi
 echo "launching scenario '$SCENARIO' for ${SECONDS_REC}s..."
 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" >/dev/null
 sleep "$SECONDS_REC"
@@ -320,7 +331,7 @@ if [[ "$WARM_RESUME" == 1 ]]; then
   SECONDS_REC=$((SECONDS_REC + 6))
 fi
 
-LOAD_END="$(fk_load1)" MAX_LOAD="$(fk_max_load)"
+LOAD_END="$(fk_load1)"
 kill -INT "$REC_PID" 2>/dev/null || true
 wait "$REC_PID" 2>/dev/null || true
 trap cleanup_frames EXIT
@@ -386,14 +397,16 @@ VERDICT_RC=0
 node "$FK_KIT_DIR/proof/verdict/proof-verdict.mjs" "$VIDEO" --out "$OUT" --steps "$OUT/steps.log" --scenario "$SCENARIO" ${VERDICT_SKIP:+--skip-start "$VERDICT_SKIP"} ${VERDICT_ARGS[@]+"${VERDICT_ARGS[@]}"} ${VERDICT_IGNORE[@]+"${VERDICT_IGNORE[@]}"} || VERDICT_RC=$?
 if [[ -s "$OUT/verdict.json" ]]; then
   node -e '
-    const fs = require("fs"), [f, s, e, m, ws, wt] = process.argv.slice(1), n = (x) => (x === "" ? null : Number(x))
+    const fs = require("fs"), [f, s, e, m, ws, wt, nj] = process.argv.slice(1), n = (x) => (x === "" ? null : Number(x))
     const v = JSON.parse(fs.readFileSync(f, "utf8")); v.load = { start: n(s), end: n(e) }
+    // over max_load the clip is never judged: the measured verdict is kept aside, and the verdict is the not-judged state
+    if (nj !== "") { v.judged_but_over_load = v.verdict; v.verdict = "NOT JUDGED (load)"; v.load.not_judged = nj }
     // after a cold boot or a build: how long the run waited for the load, and whether that wait ran out
     if (ws !== "") v.load.settle = { waited_s: n(ws), timed_out: wt === "1" }
     // above [slot] max_load a hold or a flash may be the load, not the app
     if (m !== "") v.load.unreliable = Math.max(n(s) ?? 0, n(e) ?? 0) > Number(m)
     fs.writeFileSync(f, JSON.stringify(v, null, 2) + "\n")
-  ' "$OUT/verdict.json" "${LOAD_START:-}" "${LOAD_END:-}" "$MAX_LOAD" "${SETTLE_S:-}" "${SETTLE_TIMED_OUT:-}"
+  ' "$OUT/verdict.json" "${LOAD_START:-}" "${LOAD_END:-}" "$MAX_LOAD" "${SETTLE_S:-}" "${SETTLE_TIMED_OUT:-}" "$NOT_JUDGED"
 fi
 echo "verdict:     $OUT/verdict.json"
 LOAD_NOTE=""
@@ -401,6 +414,14 @@ if [[ -n "$MAX_LOAD" ]] && awk -v a="${LOAD_START:-0}" -v b="${LOAD_END:-0}" -v 
   LOAD_NOTE=" UNRELIABLE: above [slot] max_load $MAX_LOAD (default 2 x the CPU count), so a hold or a flash may be the load's (factory proof-compare)"
 fi
 echo "load:        ${LOAD_START:-?} at the start, ${LOAD_END:-?} at the end (1-minute average)$LOAD_NOTE"
+if [[ "$VERDICT_RC" != 0 && "$VERDICT_RC" != 4 ]]; then
+  echo "proof-verdict.mjs failed (exit $VERDICT_RC)" >&2; exit "$VERDICT_RC"
+fi
+if [[ -n "$NOT_JUDGED" ]]; then
+  echo "NOT JUDGED (load): $NOT_JUDGED; the clip is neither a PASS nor a FAIL, run it again when the load is down" >&2
+  echo "VERDICT: NOT JUDGED (load)"
+  exit 5
+fi
 if [[ "$VERDICT_RC" == 4 ]]; then
   if [[ "$GATE" == 1 ]]; then echo "FAIL: the verdict is a FAIL (open flags.png first; --no-gate records without failing)" >&2; exit 4; fi
   echo "note: verdict FAIL ignored (--no-gate)"
